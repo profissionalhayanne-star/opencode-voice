@@ -1,0 +1,8 @@
+id = "voz-pt"
+name = "Ditado PT"
+version = "0.7.0"
+contract = "1.23"
+description = "Ditado em português no composer (grava, transcreve local e insere o texto)."
+entry = "gui/init.js"
+capabilities = ["microphone", "server-rpc"]
+license = "MIT"
