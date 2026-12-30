@@ -92,6 +92,66 @@ export const VozPt = Rpc.define({
         },
       },
     },
+    dictationStart: {
+      input: empty,
+      output: {
+        type: 'object',
+        properties: {
+          dictationId: { type: 'string' },
+          status: { type: 'string' },
+          error: { type: 'string' },
+        },
+        required: ['status'],
+        additionalProperties: false,
+      },
+    },
+    dictationStatus: {
+      input: {
+        type: 'object',
+        properties: { dictationId: { type: 'string' } },
+        required: ['dictationId'],
+        additionalProperties: false,
+      },
+      output: {
+        type: 'object',
+        properties: {
+          state: { type: 'string' },
+          committed: { type: 'string' },
+          partial: { type: 'string' },
+          error: { type: 'string' },
+        },
+        required: ['state'],
+        additionalProperties: false,
+      },
+    },
+    dictationStop: {
+      input: {
+        type: 'object',
+        properties: { dictationId: { type: 'string' } },
+        required: ['dictationId'],
+        additionalProperties: false,
+      },
+      output: {
+        type: 'object',
+        properties: { text: { type: 'string' } },
+        required: ['text'],
+        additionalProperties: false,
+      },
+    },
+    dictationCancel: {
+      input: {
+        type: 'object',
+        properties: { dictationId: { type: 'string' } },
+        required: ['dictationId'],
+        additionalProperties: false,
+      },
+      output: {
+        type: 'object',
+        properties: { ok: { type: 'boolean' } },
+        required: ['ok'],
+        additionalProperties: false,
+      },
+    },
     transcribePcm: {
       input: {
         type: 'object',

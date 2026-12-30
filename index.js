@@ -16,8 +16,10 @@
  * (HuggingFace, SHA-256 fixado, reaproveitando ~/.dsh/voz-pt).
  */
 import { Plugin } from '@opencode/plugin'
+import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { appendFile, mkdir, readFile, stat } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
 import os from 'node:os'
 import path from 'node:path'
 import { normalizeConfig } from './lib/config.js'
@@ -69,6 +71,21 @@ const sharedStreamSessions = (() => {
   }
   return g.__vozPtStreamSessions
 })()
+
+/** Ditados ao vivo com captura no servidor (processo Python por sessão). */
+const sharedDictations = (() => {
+  const g = /** @type {any} */ (globalThis)
+  if (!g.__vozPtDictations) g.__vozPtDictations = new Map()
+  return g.__vozPtDictations
+})()
+
+function joinText(left, right) {
+  const a = String(left ?? '').trim()
+  const b = String(right ?? '').trim()
+  if (!a) return b
+  if (!b) return a
+  return a + ' ' + b
+}
 
 export default Plugin.define({
   id: 'voz-pt',
@@ -190,6 +207,146 @@ export default Plugin.define({
         const text = streaming.flush(session)
         serverDebug('streamStop.ok', { textLen: text.length, pushes: session.pushCount ?? 0 })
         return { text }
+      },
+      dictationStart: async () => {
+        if (!config.streamingEnabled) return { status: 'disabled', error: 'Ditado ao vivo desativado nas opções do plugin.' }
+        const files = await manager.ensureReady(config.streamingModel)
+        if (!files) {
+          manager.prepare(config.streamingModel)
+          return { status: 'preparing' }
+        }
+        let session
+        try {
+          session = await streaming.createSession(files, Math.min(4, config.threads))
+        } catch (error) {
+          return { status: 'error', error: String(error?.message ?? error) }
+        }
+        const dictationId = randomUUID()
+        const dictation = {
+          id: dictationId,
+          session,
+          child: null,
+          leftover: Buffer.alloc(0),
+          committed: '',
+          partial: '',
+          state: 'recording',
+          error: undefined,
+          stopping: false,
+          startedAt: Date.now(),
+          timer: null,
+        }
+        sharedDictations.set(dictationId, dictation)
+        const finishFromCapture = (reason) => {
+          if (dictation.stopping) return
+          dictation.stopping = true
+          try { dictation.child?.kill() } catch {}
+          try {
+            const final = streaming.flush(session)
+            if (final) dictation.committed = joinText(dictation.committed, final)
+          } catch {}
+          dictation.partial = ''
+          dictation.state = 'done'
+          serverDebug('dictation.autofinish', { reason: String(reason ?? '') })
+        }
+        const pythonPath =
+          ctx.options?.xttsPython ||
+          path.join(os.homedir(), '.opencode', 'falar', 'xtts-venv', 'Scripts', process.platform === 'win32' ? 'python.exe' : 'python')
+        const captureScript = path.join(path.dirname(fileURLToPath(import.meta.url)), 'lib', 'mic_capture.py')
+        let child
+        try {
+          child = spawn(pythonPath, [captureScript], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
+        } catch (error) {
+          sharedDictations.delete(dictationId)
+          return { status: 'error', error: `Não consegui iniciar a captura do microfone: ${error?.message ?? error}` }
+        }
+        dictation.child = child
+        child.on('error', (error) => {
+          if (dictation.stopping) return
+          dictation.state = 'error'
+          dictation.error = `Captura do microfone falhou (${error?.message ?? error}). O Python do ambiente do clonador está instalado?`
+          serverDebug('dictation.capture-error', { error: dictation.error })
+        })
+        child.on('exit', (code) => {
+          if (!dictation.stopping && dictation.state === 'recording') {
+            dictation.state = 'error'
+            dictation.error = dictation.error || `Captura do microfone encerrou (código ${code}).`
+          }
+        })
+        child.stderr.on('data', (chunk) => {
+          const line = String(chunk).trim()
+          if (line) serverDebug('dictation.capture-stderr', { line: line.slice(0, 300) })
+        })
+        child.stdout.on('data', (chunk) => {
+          if (dictation.stopping) return
+          dictation.leftover = Buffer.concat([dictation.leftover, chunk])
+          const frameBytes = 3200 * 2 // 200 ms PCM16 mono 16 kHz
+          while (dictation.leftover.length >= frameBytes) {
+            const frame = dictation.leftover.subarray(0, frameBytes)
+            dictation.leftover = Buffer.from(dictation.leftover.subarray(frameBytes))
+            try {
+              const result = streaming.feed(session, pcm16ToFloat32(frame))
+              if (result.endpoint) {
+                if (result.text.trim()) dictation.committed = joinText(dictation.committed, result.text.trim())
+                dictation.partial = ''
+              } else {
+                dictation.partial = result.text
+              }
+            } catch (error) {
+              dictation.state = 'error'
+              dictation.error = String(error?.message ?? error)
+              break
+            }
+          }
+          if (Date.now() - dictation.startedAt > config.streamingMaxSeconds * 1000) finishFromCapture('max_seconds')
+        })
+        serverDebug('dictation.started', { dictationId: dictationId.slice(0, 8) })
+        return { dictationId, status: 'ready' }
+      },
+      dictationStatus: async (input) => {
+        const dictation = sharedDictations.get(String(input.dictationId ?? ''))
+        if (!dictation) return { state: 'error', error: 'Sessão de ditado não encontrada (o servidor recarregou?).' }
+        return {
+          state: dictation.state,
+          committed: dictation.committed,
+          partial: dictation.partial,
+          ...(dictation.error ? { error: dictation.error } : {}),
+        }
+      },
+      dictationStop: async (input) => {
+        const dictation = sharedDictations.get(String(input.dictationId ?? ''))
+        if (!dictation) return { text: '' }
+        dictation.stopping = true
+        try { dictation.child?.kill() } catch {}
+        try {
+          if (dictation.leftover.length >= 2) {
+            const frame = dictation.leftover.subarray(0, dictation.leftover.length - (dictation.leftover.length % 2))
+            const result = streaming.feed(dictation.session, pcm16ToFloat32(frame))
+            if (result.text.trim()) dictation.partial = result.text.trim()
+          }
+        } catch {}
+        let final = ''
+        try {
+          final = streaming.flush(dictation.session)
+        } catch {}
+        // flush devolve a mesma frase parcial ainda não fechada: não duplicar.
+        let tail = dictation.partial
+        if (final) {
+          if (!tail) tail = final
+          else if (final.startsWith(tail)) tail = final
+          else if (!tail.startsWith(final)) tail = `${tail} ${final}`
+        }
+        const text = joinText(dictation.committed, tail)
+        sharedDictations.delete(dictation.id)
+        serverDebug('dictation.stopped', { chars: text.length })
+        return { text }
+      },
+      dictationCancel: async (input) => {
+        const dictation = sharedDictations.get(String(input.dictationId ?? ''))
+        if (!dictation) return { ok: false }
+        dictation.stopping = true
+        try { dictation.child?.kill() } catch {}
+        sharedDictations.delete(dictation.id)
+        return { ok: true }
       },
       transcribePcm: async (input) => {
         serverDebug('transcribePcm.start', { bytes: String(input.audioBase64 ?? '').length, sampleRate: input.sampleRate })
@@ -313,6 +470,11 @@ export default Plugin.define({
 
     return async () => {
       warmupCancelled = true
+      for (const dictation of sharedDictations.values()) {
+        dictation.stopping = true
+        try { dictation.child?.kill() } catch {}
+      }
+      sharedDictations.clear()
       // Não limpar o mapa/timer compartilhados: outras instâncias do mesmo
       // processo podem estar com sessões de ditado ativas neles.
       await rpcRegistration.dispose()

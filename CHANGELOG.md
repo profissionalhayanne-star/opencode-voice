@@ -1,3 +1,9 @@
+## 2026-12-29 (v0.8.0 — ditado ao vivo no servidor, sem carregar)
+
+- **Decisão/alteração:** a captura saiu da janela para o servidor: novo `lib/mic_capture.py` (sounddevice, PCM16 16 kHz contínuo) alimentando o Zipformer streaming em blocos de ~200 ms; métodos RPC `dictationStart/Status/Stop/Cancel` devolvem parcial+confirmado a cada ~500 ms e a janela escreve no composer durante a fala (sem esperar parar). A API de captura do host (2.7) só entrega o áudio ao parar — por isso o push-to-talk anterior parecia travado em "Transcrevendo…". `dictationStop` deduplica parcial/flush final. O modo por arquivo/parar do host (`transcribePcm`) segue disponível.
+- **Verificação:** início em 0,1–0,2 s (modelo pré-carregado), parcial retornado durante a fala em teste de sala, parada sem duplicar e sem processos de captura restantes.
+- **Arquivos afetados:** `lib/mic_capture.py`, `rpc.js`, `index.js`, `gui/init.js`, `plugin.toml` (0.8.0), este `CHANGELOG.md`.
+
 ## 2026-12-29 (v0.7.0 — GUI migrada para o OpenCode 2.7, modo push-to-talk)
 
 - **Decisão/alteração:** parte visual migrada para `plugin.toml` + `gui/init.js`: pílula "Ditar PT" usa a captura de microfone do host (`Audio.StartCaptureAsync`, PCM16 16 kHz); ao parar, envia o áudio ao novo método RPC `transcribePcm` (Whisper local no servidor) e insere o texto no composer. A API de captura da 2.7 não entrega blocos ao vivo, então não há hipóteses parciais em tempo real como na 0.6.0 — é push-to-talk por trecho. Streaming antigo e tool de arquivo seguem intactos no servidor.
