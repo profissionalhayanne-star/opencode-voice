@@ -1,6 +1,6 @@
 id = "voz-pt"
 name = "Ditado PT"
-version = "0.8.0"
+version = "0.8.1"
 contract = "1.23"
 description = "Ditado em português no composer (grava, transcreve local e insere o texto)."
 entry = "gui/init.js"

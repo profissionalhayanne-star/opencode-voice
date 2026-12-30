@@ -31,7 +31,22 @@ const defined = plugin.defineWindow((ctx) => {
 
   async function rpc(method, input) {
     const res = await Server.RpcAsync("voz-pt", method, input || {})
-    return res?.json?.data ?? res?.json ?? {}
+    if (res && res.ok === false) {
+      throw new Error(res.error || res.text || "Falha na chamada ao servidor de voz.")
+    }
+    // O formato exato varia (resposta direta, {data}, JSON em texto): desembrulha tudo.
+    let out = res?.json ?? res?.data ?? res ?? {}
+    if (typeof out === "string") {
+      try {
+        out = JSON.parse(out)
+      } catch {
+        out = {}
+      }
+    }
+    if (out && typeof out === "object" && "data" in out && out.data && typeof out.data === "object") {
+      return out.data
+    }
+    return out && typeof out === "object" ? out : {}
   }
 
   function applyLive(committed, partial) {
@@ -68,7 +83,8 @@ const defined = plugin.defineWindow((ctx) => {
     for (;;) {
       if (gen !== generation) return false
       const started = await rpc("dictationStart", {})
-      if (started.status === "ready" && started.dictationId) {
+      console.info("[voz-pt] dictationStart ->", started)
+      if (started.dictationId) {
         dictationId = started.dictationId
         return true
       }

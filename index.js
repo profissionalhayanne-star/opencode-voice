@@ -210,6 +210,13 @@ export default Plugin.define({
       },
       dictationStart: async () => {
         if (!config.streamingEnabled) return { status: 'disabled', error: 'Ditado ao vivo desativado nas opções do plugin.' }
+        // Dedupe: se já há uma captura viva, devolve a mesma em vez de abrir
+        // outra (a janela pode repetir a chamada enquanto espera a resposta).
+        for (const existing of sharedDictations.values()) {
+          if (existing.state === 'recording' && !existing.stopping) {
+            return { dictationId: existing.id, status: 'ready' }
+          }
+        }
         const files = await manager.ensureReady(config.streamingModel)
         if (!files) {
           manager.prepare(config.streamingModel)

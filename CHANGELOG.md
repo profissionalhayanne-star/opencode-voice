@@ -1,3 +1,8 @@
+## 2026-12-29 (v0.8.1 — fim do "Preparando…" infinito)
+
+- **Decisão/alteração:** a janela desembrulha a resposta do `Server.RpcAsync` em todos os formatos (direto, `{data}`, JSON em texto) e trata a presença do `dictationId` como sucesso; o servidor deduplica `dictationStart` (segunda chamada devolve a captura já aberta em vez de abrir outra). Antes, a janela não reconhecia o sucesso, repetia o start a cada segundo em "Preparando…" e o servidor abria uma captura Python por tentativa (vimos 15+ simultâneas).
+- **Verificação:** duas chamadas seguidas a `dictationStart` pelo cliente oficial retornaram o mesmo id; status `recording` com parcial ao vivo; parada sem duplicar e sem processos de captura restantes.
+
 ## 2026-12-29 (v0.8.0 — ditado ao vivo no servidor, sem carregar)
 
 - **Decisão/alteração:** a captura saiu da janela para o servidor: novo `lib/mic_capture.py` (sounddevice, PCM16 16 kHz contínuo) alimentando o Zipformer streaming em blocos de ~200 ms; métodos RPC `dictationStart/Status/Stop/Cancel` devolvem parcial+confirmado a cada ~500 ms e a janela escreve no composer durante a fala (sem esperar parar). A API de captura do host (2.7) só entrega o áudio ao parar — por isso o push-to-talk anterior parecia travado em "Transcrevendo…". `dictationStop` deduplica parcial/flush final. O modo por arquivo/parar do host (`transcribePcm`) segue disponível.
